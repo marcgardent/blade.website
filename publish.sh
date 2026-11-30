@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cp -r "$here/site/." "$out/"
-cp -r "$app" "$out/comics"
+cp -r "$app/." "$out/comics/"
 if grep -q "$HOME" -r "$out"; then
     echo "A path of this machine is in what would be published" >&2
     exit 1
