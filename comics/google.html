@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- A trial of the sign-in to Google Drive, before Blade Comics uses it:
+     which way works in an installed page. The token stays in memory. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Blade Trial">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>Blade Trial: Google Drive</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0 auto; padding: 24px; max-width: 720px; background: #1d1d1d; color: #eee; font: 17px/1.5 system-ui; }
+  h1 { font-size: 24px; }
+  button { display: block; width: 100%; margin: 12px 0; padding: 16px; border: 0; border-radius: 8px; font: 600 17px system-ui; color: #fff; background: #4772b3; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; border-radius: 8px; background: #111; font: 14px/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>Google Drive trial</h1>
+<p>Each button asks Google for access to the files Blade creates, then writes and reads <b>Blade/trial.txt</b> in your Drive.</p>
+<button id="popup">1. Popup</button>
+<button id="redirect">2. Redirect</button>
+<button id="silent">3. Reconnect without a question (after 1 or 2)</button>
+<pre id="log"></pre>
+<script type="module">
+const CLIENT = "39389694349-aeo60b29v413jqtu7e3hcq4smuggg9st.apps.googleusercontent.com";
+const SCOPE = "https://www.googleapis.com/auth/drive.file";
+const HERE = location.origin + location.pathname;
+const KEY = "google-trial";
+const DRIVE = "https://www.googleapis.com";
+
+const log = (line) => { document.getElementById("log").textContent += line + "\n"; };
+const on = (id, act) => {
+  document.getElementById(id).onclick = () => Promise.resolve().then(act).catch(failed);
+};
+const failed = (e) => log(`FAILED: ${e?.message ?? e?.type ?? e}`);
+
+// The redirect: Google answers in the fragment of this page's address.
+function redirect(prompt) {
+  const state = crypto.randomUUID();
+  localStorage.setItem(KEY, JSON.stringify({ state, way: prompt ? "reconnect" : "redirect" }));
+  const query = new URLSearchParams({
+    client_id: CLIENT, redirect_uri: HERE, response_type: "token", scope: SCOPE, state,
+    ...(prompt && { prompt }),
+  });
+  location.assign("https://accounts.google.com/o/oauth2/v2/auth?" + query);
+}
+
+async function back() {
+  const answer = new URLSearchParams(location.hash.slice(1));
+  if (!answer.has("state")) return;
+  // The token must not stay in the address, nor in the history.
+  history.replaceState(null, "", HERE);
+  const asked = JSON.parse(localStorage.getItem(KEY) ?? "null");
+  localStorage.removeItem(KEY);
+  log(`Back from Google (${asked?.way ?? "nothing was asked from here"})`);
+  if (asked?.state !== answer.get("state")) throw new Error("not the answer to this page's question");
+  if (answer.has("error")) throw new Error("Google says " + answer.get("error"));
+  await trial(answer.get("access_token"), answer.get("scope"), answer.get("expires_in"));
+}
+
+// The popup: Google's own library, loaded beforehand so that the tap opens it.
+const library = new Promise((resolve, reject) => {
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.onload = () => resolve(google.accounts.oauth2);
+  script.onerror = () => reject(new Error("Google's library did not load"));
+  document.head.append(script);
+});
+library.then(
+  (oauth2) => {
+    const client = oauth2.initTokenClient({
+      client_id: CLIENT,
+      scope: SCOPE,
+      callback: (r) => (r.error
+        ? Promise.reject(new Error("Google says " + r.error))
+        : trial(r.access_token, r.scope, r.expires_in)).catch(failed),
+      error_callback: failed,
+    });
+    on("popup", () => { log("Popup asked"); client.requestAccessToken(); });
+  },
+  failed,
+);
+on("redirect", () => redirect());
+on("silent", () => redirect("none"));
+
+async function trial(token, scope, expires) {
+  if (!token) throw new Error("no token");
+  log(`Signed in, for ${Math.round(expires / 60)} min`);
+  if (!scope.split(" ").includes(SCOPE)) throw new Error("access to the files was not given");
+  const ask = async (path, options = {}) => {
+    const answer = await fetch(DRIVE + path, {
+      ...options,
+      headers: { Authorization: `Bearer ${token}`, ...options.headers },
+    });
+    if (!answer.ok) {
+      const said = await answer.json().catch(() => null);
+      throw new Error(`Drive ${answer.status}: ${said?.error?.message ?? answer.statusText}`);
+    }
+    return answer;
+  };
+  const find = async (q) => {
+    const query = new URLSearchParams({ q: q + " and trashed=false", fields: "files(id)" });
+    return (await (await ask("/drive/v3/files?" + query)).json()).files[0]?.id;
+  };
+  const create = async (meta) => (await (await ask("/drive/v3/files?fields=id", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(meta),
+  })).json()).id;
+
+  const type = "application/vnd.google-apps.folder";
+  const folder = await find(`name='Blade' and mimeType='${type}'`)
+    ?? await create({ name: "Blade", mimeType: type });
+  log("Folder Blade: OK");
+  const known = await find(`name='trial.txt' and '${folder}' in parents`);
+  const file = known ?? await create({ name: "trial.txt", mimeType: "text/plain", parents: [folder] });
+  const text = `Blade trial, ${new Date().toISOString()}`;
+  await ask(`/upload/drive/v3/files/${file}?uploadType=media`, {
+    method: "PATCH", headers: { "Content-Type": "text/plain" }, body: text,
+  });
+  log(known ? "File found again and written: OK" : "File created and written: OK");
+  const read = await (await ask(`/drive/v3/files/${file}?alt=media`)).text();
+  if (read !== text) throw new Error("what was read is not what was written");
+  log("File read: OK\nIT WORKS");
+}
+
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+log(`${standalone ? "Installed" : "In the browser (not installed)"}\n${navigator.userAgent}\n`);
+back().catch(failed);
+</script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- The page of an application built for the browser (make web-<app>):
+     blade is its crate, Blade Comics its name. Installable (manifest.webmanifest)
+     and open offline (sw.js). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d1d1d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Blade Comics">
+  <title>Blade Comics</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <style>
+    /* The page is the application: no scroll, selection nor callout of the
+       browser's own. */
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #1d1d1d;
+      overscroll-behavior: none; touch-action: none;
+      -webkit-user-select: none; user-select: none;
+      -webkit-touch-callout: none;
+    }
+    /* The window winit adds: the whole page. */
+    canvas {
+      display: block; width: 100vw; height: 100dvh; outline: none;
+      touch-action: none;
+    }
+    /* iPadOS 26 blurs the top of an installed page, unless a fixed element is
+       there to give the status bar its color: over 10px high, the page's
+       width, on top at its middle. It paints nothing, and is in the page from
+       its first frame. */
+    .status-bar {
+      position: fixed; inset: 0 0 auto; height: 12px; z-index: 2147483647;
+      background-color: #1d1d1d; background-clip: text; pointer-events: none;
+    }
+    /* What the browser only does on a tap of its own (platform.js). */
+    .ask {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      background: #0008;
+    }
+    .ask button {
+      padding: 14px 28px; border: 0; border-radius: 6px; font: 17px system-ui;
+      color: #fff; background: #4772b3;
+    }
+  </style>
+</head>
+<body>
+  <div class="status-bar" aria-hidden="true"></div>
+  <script type="module">
+    import * as drive from "./drive.js";
+    import * as platform from "./platform.js";
+    import init from "./blade.js";
+    globalThis.platform = { ...platform, ...drive };
+    init();
+    navigator.serviceWorker?.register("sw.js")
+      .catch((e) => console.warn("No offline copy:", e));
+  </script>
+</body>
+</html>
